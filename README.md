@@ -39,6 +39,16 @@ A system is described by a profile, a small TOML file in `profiles/`. `--profile
 
 An unknown key is an error.
 
+## Installs without anybody in front of the machine
+
+| Option | Use |
+|---|---|
+| `--add FILE` | puts a file into `/extra` of the small ISO, for example the answers for an installer. The ISO is then readable only by you |
+| `--option TEXT` | one more kernel option |
+| `--gate FILE` | the machine reports its steps with `GET {url}/status/STEP` and asks with `GET {url}/go` before it erases something. The answer is 403 until FILE exists, then once 200, and FILE is removed |
+
+The machine asks over plain HTTP, so the permission protects against accidents, such as a second start, and not against an attacker on the network.
+
 ## Serial console
 
 `--tty` is the name of the port in the started system, `--ioport` its address for the boot menu. On the Intel NUC 13 Pro the port of AMT is `0x30a0`. Its name depends on the kernel options: `ttyS4` with the `8250.nr_uarts=8` of the profiles, `ttyS0` without. `dmesg | grep ttyS` on the machine shows both.

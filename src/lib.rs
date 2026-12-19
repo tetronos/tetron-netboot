@@ -4,6 +4,7 @@
 //! Nothing here knows a particular system. What differs is in a profile.
 
 pub mod bootiso;
+pub mod gate;
 pub mod profile;
 pub mod serve;
 pub mod source;

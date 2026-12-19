@@ -3,6 +3,7 @@
 //! It answers GET and HEAD for exactly the files it was given, below one folder
 //! name that is hard to guess. Everything else is "not found".
 
+use crate::gate::{self, Answer, Gate};
 use crate::profile::file_name;
 use crate::source::Entry;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -27,12 +28,17 @@ pub enum Event {
     /// The client went away before the end.
     Broken { client: IpAddr, file: String, sent: u64, size: u64 },
     Refused { client: IpAddr, why: String },
+    /// The machine says which step it has reached.
+    Stage { client: IpAddr, stage: String },
+    /// The machine asked for the permission to go on.
+    Asked { client: IpAddr, go: bool },
 }
 
 pub struct Server {
     listener: TcpListener,
     folder: String,
     files: Vec<Entry>,
+    gate: Option<Gate>,
 }
 
 /// The address this computer uses towards `to`. Nothing is sent: for UDP this
@@ -51,12 +57,12 @@ pub fn random_name() -> io::Result<String> {
 }
 
 impl Server {
-    pub fn bind(at: SocketAddr, folder: &str, files: Vec<Entry>) -> Result<Server, String> {
+    pub fn bind(at: SocketAddr, folder: &str, files: Vec<Entry>, gate: Option<Gate>) -> Result<Server, String> {
         if folder.is_empty() || !folder.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)) {
             return Err(format!("{folder:?}: only letters, digits, - and _ are possible as a folder name"));
         }
         let listener = TcpListener::bind(at).map_err(|e| format!("{at}: {e}"))?;
-        Ok(Server { listener, folder: folder.into(), files })
+        Ok(Server { listener, folder: folder.into(), files, gate })
     }
 
     /// Address of the folder with the files.
@@ -107,6 +113,10 @@ impl Server {
         let mut words = first.split(' ');
         let (method, path) = (words.next().unwrap_or_default(), words.next().unwrap_or_default());
         let reply = |status: &str, more: &str| (&s).write_all(format!("HTTP/1.1 {status}\r\nServer: tetron-netboot\r\nConnection: close\r\n{more}\r\n").as_bytes());
+        let text = |t: &str| {
+            reply("200 OK", &format!("Content-Type: text/plain\r\nContent-Length: {}\r\n", t.len()))?;
+            (&s).write_all(t.as_bytes())
+        };
         let refuse = |status: &str| {
             // Text of a stranger: shown without control characters, and short.
             let what: String = first.chars().filter(|c| !c.is_control()).take(80).collect();
@@ -117,6 +127,27 @@ impl Server {
             return refuse("405 Method Not Allowed");
         }
         let name = path.strip_prefix('/').and_then(|p| p.strip_prefix(self.folder.as_str())).and_then(|p| p.strip_prefix('/'));
+        // Steps and the permission, only if this is an install with a gate.
+        if let (Some(g), Some(n), "GET") = (&self.gate, name, method) {
+            if let Some(stage) = n.strip_prefix("status/").filter(|s| gate::is_stage(s)) {
+                say(Event::Stage { client, stage: stage.into() });
+                return text("ok\n");
+            }
+            if n == "go" {
+                return match g.ask() {
+                    Answer::Go => {
+                        say(Event::Asked { client, go: true });
+                        text("go\n")
+                    }
+                    Answer::Wait { first } => {
+                        if first {
+                            say(Event::Asked { client, go: false });
+                        }
+                        reply("403 Forbidden", "Content-Length: 0\r\n")
+                    }
+                };
+            }
+        }
         let Some(e) = name.and_then(|n| self.files.iter().find(|e| file_name(&e.path) == n)) else {
             return refuse("404 Not Found");
         };

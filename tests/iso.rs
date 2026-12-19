@@ -2,13 +2,16 @@
 //! ISO, load over HTTP. Needs `xorriso` and `curl`.
 
 use std::net::SocketAddr;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 use tetron_netboot::profile::{self, Serial};
 use tetron_netboot::serve::{Event, Server};
-use tetron_netboot::{bootiso, source};
+use tetron_netboot::bootiso::{self, Extra};
+use tetron_netboot::gate::Gate;
+use tetron_netboot::source;
 
 /// A folder that is removed at the end.
 struct Dir(PathBuf);
@@ -51,7 +54,7 @@ fn small_iso_has_the_parts_and_the_new_menu() {
     let p = profile::load("tetronos-live").unwrap();
     let s = Serial { tty: "ttyS4".into(), speed: 115200, ioport: Some("0x30a0".into()) };
     let out = d.0.join("small.iso");
-    bootiso::build(&iso, &p, "http://192.0.2.1:8931/abc", Some(&s), &out).unwrap();
+    bootiso::build(&iso, &p, "http://192.0.2.1:8931/abc", &Extra { serial: Some(s), ..Extra::default() }, &out).unwrap();
     assert_eq!(read(&out, "/live/vmlinuz"), b"kernel");
     assert_eq!(read(&out, "/EFI/boot/bootx64.efi"), b"efi");
     let menu = String::from_utf8(read(&out, "/boot/grub/grub.cfg")).unwrap();
@@ -65,8 +68,47 @@ fn small_iso_has_the_parts_and_the_new_menu() {
     left.sort();
     assert_eq!(left, ["full.iso", "small.iso", "tree"]);
     // The source is never overwritten, and bad addresses never reach the menu.
-    assert!(bootiso::build(&iso, &p, "http://x/y", None, &iso).unwrap_err().contains("overwrite"));
-    assert!(bootiso::build(&iso, &p, "http://x/y;reboot", None, &out).is_err());
+    assert!(bootiso::build(&iso, &p, "http://x/y", &Extra::default(), &iso).unwrap_err().contains("overwrite"));
+    assert!(bootiso::build(&iso, &p, "http://x/y;reboot", &Extra::default(), &out).is_err());
+}
+
+#[test]
+fn added_files_and_options() {
+    let (d, iso) = lab("extra");
+    let (p, out) = (profile::load("tetronos-live").unwrap(), d.0.join("small.iso"));
+    let f = d.0.join("install.toml");
+    std::fs::write(&f, "secret").unwrap();
+    let x = Extra { files: vec![f.clone()], options: vec!["tetronos.unattended".into()], ..Extra::default() };
+    bootiso::build(&iso, &p, "http://x/y", &x, &out).unwrap();
+    assert_eq!(read(&out, "/extra/install.toml"), b"secret");
+    assert!(String::from_utf8(read(&out, "/boot/grub/grub.cfg")).unwrap().contains("console=tty0 tetronos.unattended\n"));
+    // Nobody else on this computer reads the secret.
+    assert_eq!(std::fs::metadata(&out).unwrap().permissions().mode() & 0o777, 0o600);
+    let bad = |x: Extra| bootiso::build(&iso, &p, "http://x/y", &x, &out).unwrap_err();
+    assert!(bad(Extra { options: vec!["a\nreboot".into()], ..Extra::default() }).contains("not possible"));
+    assert!(bad(Extra { files: vec![f.clone(), f.clone()], ..Extra::default() }).contains("two added files"));
+    assert!(bad(Extra { files: vec!["/no/such".into()], ..Extra::default() }).contains("/no/such"));
+}
+
+#[test]
+fn steps_and_permission() {
+    let file = std::env::temp_dir().join(format!("tetron-netboot-go-{}", std::process::id()));
+    let (_d, url, rx) = served_with("gate", Some(Gate::new(&file).unwrap()));
+    let next = || rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(curl(&[&format!("{url}/status/config-read")]), ("200".into(), b"ok\n".to_vec()));
+    assert!(matches!(next(), Event::Stage { stage, .. } if stage == "config-read"));
+    assert_eq!(curl(&[&format!("{url}/status/BAD")]).0, "404");
+    assert!(matches!(next(), Event::Refused { .. }));
+    let go = format!("{url}/go");
+    assert_eq!((curl(&[&go]).0, curl(&[&go]).0), ("403".into(), "403".into()));
+    assert!(matches!(next(), Event::Asked { go: false, .. }));
+    std::fs::write(&file, "").unwrap();
+    // Looking is not asking.
+    assert_eq!(curl(&["-I", &go]).0, "404");
+    assert!(matches!(next(), Event::Refused { .. }));
+    assert_eq!(curl(&[&go]), ("200".into(), b"go\n".to_vec()));
+    assert!(matches!(next(), Event::Asked { go: true, .. }));
+    assert_eq!(curl(&[&go]).0, "403");
 }
 
 #[test]
@@ -86,10 +128,14 @@ fn curl(args: &[&str]) -> (String, Vec<u8>) {
 }
 
 fn served(name: &str) -> (Dir, String, Receiver<Event>) {
+    served_with(name, None)
+}
+
+fn served_with(name: &str, gate: Option<Gate>) -> (Dir, String, Receiver<Event>) {
     let (d, iso) = lab(name);
     let e = source::find(&iso, "/live/filesystem.squashfs").unwrap();
     let at: SocketAddr = "127.0.0.1:0".parse().unwrap();
-    let s = Server::bind(at, "secret", vec![e]).unwrap();
+    let s = Server::bind(at, "secret", vec![e], gate).unwrap();
     let url = s.url().unwrap();
     let (tx, rx) = channel();
     let tx = std::sync::Mutex::new(tx);
@@ -121,6 +167,8 @@ fn only_the_listed_files() {
         assert_eq!(curl(&["--path-as-is", &format!("{base}{p}")]).0, "404", "{p}");
         assert!(matches!(rx.recv_timeout(Duration::from_secs(5)), Ok(Event::Refused { .. })));
     }
+    // Without a gate there is nothing to ask.
+    assert_eq!(curl(&[&format!("{url}/go")]).0, "404");
     assert_eq!(curl(&["-X", "POST", "-d", "x", &format!("{url}/filesystem.squashfs")]).0, "405");
-    assert!(Server::bind("127.0.0.1:0".parse().unwrap(), "a/b", vec![]).is_err());
+    assert!(Server::bind("127.0.0.1:0".parse().unwrap(), "a/b", vec![], None).is_err());
 }

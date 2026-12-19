@@ -4,10 +4,11 @@ use std::io::{self, Write};
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use tetron_netboot::bootiso::{self, Extra};
+use tetron_netboot::gate::Gate;
 use tetron_netboot::profile::{self, Profile, Serial};
 use tetron_netboot::serve::{self, Event, Server};
 use tetron_netboot::source::{self, Entry};
-use tetron_netboot::bootiso;
 
 const HELP: &str = "\
 tetron-netboot: make a small boot ISO from a big one and serve the rest over HTTP
@@ -15,11 +16,13 @@ tetron-netboot: make a small boot ISO from a big one and serve the rest over HTT
 usage: tetron-netboot run   --iso FILE --out SMALL.iso [options]
        tetron-netboot build --iso FILE --out SMALL.iso --path NAME [options]
        tetron-netboot serve --iso FILE --path NAME [options]
+       tetron-netboot sums  --iso FILE [--profile NAME]
        tetron-netboot profiles
 
 run       makes the small ISO and then serves the files until Ctrl-C
 build     only makes the small ISO, serve only serves. Both need the same
           --bind, --port and --path, because the address is in the small ISO
+sums      shows the SHA-256 of the files that would be served
 profiles  shows the systems that are known
 
 Start the machine from SMALL.iso, for example with a virtual CD over Intel AMT
@@ -39,6 +42,15 @@ Options:
                     (default: the one used for the default route)
   --port N          (default 8931)
   --path NAME       folder name in the URL (default: a random one)
+
+For an install without anybody in front of the machine:
+  --add FILE        put this file into the folder /extra of the small ISO, which
+                    is then readable only by you. Can be given several times
+  --option TEXT     one more kernel option. Can be given several times
+  --gate FILE       the machine can report its steps (GET URL/status/STEP) and
+                    ask for permission (GET URL/go). The answer is no (403)
+                    until FILE exists, then once yes, and FILE is removed
+
   -V, --version     show the version
   -h, --help        show this text
 
@@ -57,6 +69,9 @@ struct Args {
     bind: Option<IpAddr>,
     port: Option<u16>,
     path: Option<String>,
+    add: Vec<PathBuf>,
+    option: Vec<String>,
+    gate: Option<PathBuf>,
 }
 
 fn parse(mut list: impl Iterator<Item = String>) -> Result<Args, String> {
@@ -73,6 +88,9 @@ fn parse(mut list: impl Iterator<Item = String>) -> Result<Args, String> {
             "--bind" => a.bind = Some(v()?.parse().map_err(|_| "--bind must be an IP address")?),
             "--port" => a.port = Some(v()?.parse().map_err(|_| "--port must be a number up to 65535")?),
             "--path" => a.path = Some(v()?),
+            "--add" => a.add.push(v()?.into()),
+            "--option" => a.option.push(v()?),
+            "--gate" => a.gate = Some(v()?.into()),
             _ => return Err(format!("unknown option {k}, see --help")),
         }
     }
@@ -127,6 +145,9 @@ fn show(e: Event) {
         Event::Finished { client, file, size, time } => format!("{client} {file}: all {} sent in {} s", mb(size), time.as_secs()),
         Event::Broken { client, file, sent, size } => format!("{client} {file}: BROKEN OFF after {} of {}", mb(sent), mb(size)),
         Event::Refused { client, why } => format!("{client} refused, {why}"),
+        Event::Stage { client, stage } => format!("{client} stage {stage}"),
+        Event::Asked { client, go: false } => format!("{client} asks for permission, not given yet"),
+        Event::Asked { client, go: true } => format!("{client} got the permission to go on"),
     };
     say(&format!("{} {what}", clock()));
 }
@@ -137,8 +158,8 @@ fn clock() -> String {
     o.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
 }
 
-fn build(iso: &Path, p: &Profile, url: &str, serial: Option<&Serial>, out: &Path) -> Result<(), String> {
-    let size = bootiso::build(iso, p, url, serial, out)?;
+fn build(iso: &Path, p: &Profile, url: &str, x: &Extra, out: &Path) -> Result<(), String> {
+    let size = bootiso::build(iso, p, url, x, out)?;
     say(&format!("made {}, {}", out.display(), mb(size)));
     Ok(())
 }
@@ -162,7 +183,7 @@ fn work() -> Result<(), String> {
             }
             return Ok(());
         }
-        "run" | "build" | "serve" => {}
+        "run" | "build" | "serve" | "sums" => {}
         "" => return Err("say what to do, see --help".into()),
         x => return Err(format!("unknown command {x}, see --help")),
     }
@@ -173,8 +194,14 @@ fn work() -> Result<(), String> {
     }
     let a = parse(rest.into_iter())?;
     let p = profile::load(a.profile.as_deref().unwrap_or("tetronos-live"))?;
-    let serial = a.serial()?;
+    let extra = Extra { serial: a.serial()?, files: a.add.clone(), options: a.option.clone() };
     let iso = source::open(a.iso.as_deref().ok_or("--iso is missing")?)?;
+    if what == "sums" {
+        for f in &p.serve {
+            say(&format!("{}  {}", source::find(&iso, f)?.sha256()?, profile::file_name(f)));
+        }
+        return Ok(());
+    }
     let at = a.address()?;
     let folder = match a.path.clone() {
         Some(x) => x,
@@ -188,10 +215,10 @@ fn work() -> Result<(), String> {
     // The files are looked up first: a wrong ISO is noticed before any work.
     let files: Vec<Entry> = p.serve.iter().map(|f| source::find(&iso, f)).collect::<Result<_, _>>()?;
     // Before the ISO is made as well: the port can be in use.
-    let server = Server::bind(at, &folder, files.clone())?;
+    let server = Server::bind(at, &folder, files.clone(), a.gate.as_deref().map(Gate::new).transpose()?)?;
     let url = server.url().map_err(|e| e.to_string())?;
     if what != "serve" {
-        build(&iso, &p, &url, serial.as_ref(), a.out.as_deref().ok_or("--out is missing")?)?;
+        build(&iso, &p, &url, &extra, a.out.as_deref().ok_or("--out is missing")?)?;
     } else if a.out.is_some() {
         return Err("serve makes no ISO, --out is not possible".into());
     }
