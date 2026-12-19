@@ -5,8 +5,8 @@ Makes a small boot ISO from a big one, and serves the rest over HTTP.
 Starting a machine from a virtual CD over Intel AMT or a BMC is slow: 500 MB take 20 minutes or more, and some programs can not serve images over 2 GiB at all. With this program the virtual CD holds only the boot loader, the kernel and the initrd (25 to 110 MB). The started system loads the rest over the network.
 
 ```
-cargo build --release
-target/release/tetron-netboot run --iso FULL.iso --out small.iso --tty ttyS4 --ioport 0x30a0
+sudo apt install tetron-netboot          # from https://tetronos.github.io/apt/, or: cargo build --release
+tetron-netboot run --iso FULL.iso --out small.iso --tty ttyS4 --ioport 0x30a0
 ```
 
 It writes `small.iso`, shows the addresses and checksums of the files, and serves them until Ctrl-C. Start the machine from `small.iso`, for example with [tetron-amttui](https://github.com/tetronos/tetron-amttui):
