@@ -1,0 +1,20 @@
+# Package description for mkdeb (https://github.com/tetronos/tetron-packaging).
+# Built in release CI by the build-deb action. mkdeb computes the libc6 floor
+# from the binary.
+name = "tetron-netboot"
+description = "Make a small boot ISO from a big one, serve the rest over HTTP"
+long_description = """
+Makes an ISO that holds only the boot loader, the kernel and the initrd of a
+Linux ISO, and sends the rest to the started machine over HTTP. For slow
+virtual CDs, such as Intel AMT or a BMC. Early development."""
+section = "admin"
+license = "MPL-2.0"
+homepage = "https://github.com/tetronos/tetron-netboot"
+# xorriso reads and writes the ISOs. sha256sum and date are in coreutils.
+depends = ["xorriso"]
+smoke = "tetron-netboot --version"
+
+[[files]]
+src = "binary"
+dst = "usr/bin/tetron-netboot"
+mode = "0755"

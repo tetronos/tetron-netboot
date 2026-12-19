@@ -23,7 +23,7 @@ A system is described by a profile, a small TOML file in `profiles/`. `--profile
 
 | Profile | Loads over HTTP | Tested |
 |---|---|---|
-| `tetronos-live` | root filesystem, 434 MB | 0.16.0 server, in QEMU and on an Intel NUC 13 Pro over AMT |
+| `tetronos-live` | root filesystem, 434 MB | 0.16.0 and 0.16.1 server, in QEMU and on an Intel NUC 13 Pro over AMT |
 | `ubuntu-server` | the whole ISO, 4 GB, into memory | 24.04.5 up to the first installer screen, in QEMU with 10 GB of memory. 8 GB were too little |
 | `alpine-virt` | kernel modules, 22 MB. Packages come from the internet | 3.25.1 in QEMU |
 

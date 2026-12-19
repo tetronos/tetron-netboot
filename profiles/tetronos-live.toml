@@ -18,4 +18,4 @@ cmdline = "boot=live components username=tetronos hostname=tetronos locales=en_U
 extra = "8250.nr_uarts=8"
 
 # One line for each test that passed.
-tested = ["server v0.16.0: QEMU, Intel NUC 13 Pro over AMT, 2026-12-19"]
+tested = ["server v0.16.0 and v0.16.1: QEMU, Intel NUC 13 Pro over AMT, 2026-12-19"]
