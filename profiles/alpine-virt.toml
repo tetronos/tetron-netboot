@@ -1,0 +1,12 @@
+# Alpine Linux, the "virt" ISO (for virtual machines). It gets its packages from
+# the Alpine servers, so it needs the internet, and its kernel modules from here.
+# The version in the address must be that of the ISO.
+# https://wiki.alpinelinux.org/wiki/Netboot_Alpine_Linux_using_iPXE
+title = "Alpine Linux virt"
+kernel = "/boot/vmlinuz-virt"
+initrd = "/boot/initramfs-virt"
+serve = ["/boot/modloop-virt"]
+loader = ["/efi", "/.alpine-release"]
+cmdline = "ip=dhcp modules=loop,squashfs,virtio_net alpine_repo=http://dl-cdn.alpinelinux.org/alpine/v3.25/main modloop={url}/modloop-virt"
+extra = "8250.nr_uarts=8"
+tested = ["3.25.1: QEMU, 2026-12-19"]

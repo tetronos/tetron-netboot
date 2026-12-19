@@ -1,0 +1,13 @@
+# Ubuntu Server installer. It loads the whole ISO into memory, so the machine
+# needs about 5 GB more than usual, and a fast connection.
+# https://documentation.ubuntu.com/server/how-to/installation/how-to-netboot-the-server-installer-on-amd64/
+title = "Ubuntu Server installer"
+kernel = "/casper/vmlinuz"
+initrd = "/casper/initrd"
+serve = ["@iso"]
+loader = ["/EFI", "/boot/grub/x86_64-efi", "/.disk/info"]
+# cloud-init also reads url= and would load the ISO a second time, until the
+# memory is full. With an address of its own it leaves url= alone.
+cmdline = "ip=dhcp url={url}/source.iso cloud-config-url=/dev/null"
+extra = "8250.nr_uarts=8"
+tested = ["24.04.5, up to the first installer screen: QEMU with 10 GB, 2026-12-19"]

@@ -1,0 +1,21 @@
+# TetronOS live system. live-boot gets its root filesystem with fetch= and
+# keeps it in memory, so neither the ISO nor the server is needed afterwards.
+# https://manpages.debian.org/trixie/live-boot-doc/live-boot.7.en.html
+title = "TetronOS live"
+
+# Files inside the source ISO.
+kernel = "/live/vmlinuz"
+initrd = "/live/initrd.img"
+# Offered over HTTP. tetronos-install looks for this file name.
+serve = ["/live/filesystem.squashfs"]
+# Signed boot loader for UEFI: copied as it is, so that Secure Boot can work.
+loader = ["/EFI", "/boot/grub/x86_64-efi", "/.disk/info"]
+
+# No ip=dhcp: it breaks DNS in the live system.
+cmdline = "boot=live components username=tetronos hostname=tetronos locales=en_US.UTF-8 keyboard-layouts=us fetch={url}/filesystem.squashfs"
+# The Debian kernel sets up 4 serial ports only. With 8, a port on a PCI card,
+# as the one of Intel AMT, becomes ttyS4.
+extra = "8250.nr_uarts=8"
+
+# One line for each test that passed.
+tested = ["server v0.16.0: QEMU, Intel NUC 13 Pro over AMT, 2026-12-19"]

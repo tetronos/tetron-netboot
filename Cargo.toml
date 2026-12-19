@@ -1,0 +1,16 @@
+[package]
+name = "tetron-netboot"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.91"
+description = "Make a small boot ISO from a big one and serve the rest over HTTP"
+license = "MPL-2.0"
+keywords = ["boot", "iso", "netboot", "http"]
+publish = false
+
+[dependencies]
+toml_edit = { version = "0.25", default-features = false, features = ["parse", "display"] }
+
+[profile.release]
+lto = "thin"
+strip = true
